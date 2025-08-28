@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DropTime Challenge</title>
+  <style>
+    :root {
+      --bg: #05070d; --fg: #eaf2ff; --acc: #ff4d6d; --acc2:#ffb84d; --muted:#9aa7bd;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; background: radial-gradient(60% 60% at 50% 30%, #11193b 0%, #05070d 70%);
+      color: var(--fg); font: 16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, Inter, Arial; display:flex; align-items:center; justify-content:center;
+    }
+    .app { width: min(520px, 96vw); padding: 20px; }
+    .card {
+      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 20px; padding: 24px; box-shadow: 0 10px 24px rgba(0,0,0,0.35);
+      backdrop-filter: blur(6px);
+      text-align: center;
+    }
+    h1 { margin: 0 0 8px; font-size: 32px; letter-spacing: 0.5px; color: var(--acc); }
+    .muted { color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+
+    .hero { font-size: 20px; margin: 18px 0 24px; }
+    .highlight { color: var(--acc2); font-weight: bold; }
+
+    .tapwrap { position: relative; display:flex; align-items:center; justify-content:center; margin: 22px 0; }
+    .tapbtn { 
+      width: min(360px, 88vw); aspect-ratio: 1/1; border-radius: 50%;
+      border: none; color:#02111b; font-weight:800; font-size: clamp(20px, 6vw, 42px);
+      background: radial-gradient(circle at 30% 30%, #ffd1d1 0%, #ff4d6d 40%, #cc1b38 100%);
+      box-shadow: inset 0 -10px 24px rgba(0,0,0,0.25), 0 18px 40px rgba(255,77,109,0.35);
+      cursor: pointer; user-select:none; -webkit-tap-highlight-color: transparent;
+      transition: transform 0.06s ease, filter 0.08s ease;
+    }
+    .tapbtn:active { transform: scale(0.97); filter: brightness(0.98); }
+
+    .stats { display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; margin: 14px 0 18px; }
+    .stat { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:12px; text-align:center; }
+    .stat .label { color: var(--muted); font-size: 12px; }
+    .stat .val { font-size: 22px; font-weight: 700; }
+
+    .controls { margin-top: 16px; display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+    .btn { padding: 10px 14px; border-radius: 12px; border:1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: var(--fg); cursor:pointer; font-weight:600; }
+    .btn.primary { background: linear-gradient(90deg, var(--acc), var(--acc2)); color:#020b12; border:none; }
+
+    .footer { margin-top:18px; color: var(--muted); font-size: 12px; text-align:center; }
+    .toast { position:fixed; inset:auto 0 22px 0; display:flex; justify-content:center; pointer-events:none; }
+    .toast span { background: rgba(0,0,0,0.55); color:#fff; padding:10px 14px; border-radius: 10px; font-weight:600; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <h1>DropTime</h1>
+      <div class="muted">Твой шанс на дроп — успей натапать, пока идёт время!</div>
+      <div class="hero">Каждый запуск — <span class="highlight">мини-дроп</span>. Хватай очки, пока таймер тикает!</div>
+
+      <div class="stats">
+        <div class="stat"><div class="label">Счёт</div><div class="val" id="score">0</div></div>
+        <div class="stat"><div class="label">Таймер</div><div class="val" id="timer">∞</div></div>
+        <div class="stat"><div class="label">Рекорд</div><div class="val" id="best">0</div></div>
+      </div>
+
+      <div class="tapwrap">
+        <button class="tapbtn" id="tap">DROP</button>
+      </div>
+
+      <div class="controls">
+        <button class="btn primary" id="start">Старт</button>
+        <button class="btn" id="reset">Сброс</button>
+        <select id="mode">
+          <option value="sprint">Спринт 10 сек</option>
+          <option value="marathon">Марафон 60 сек</option>
+          <option value="endless">Без таймера</option>
+        </select>
+      </div>
+
+      <div class="footer">🛡 Анти-чит: защита от автокликеров. Локальный рекорд хранится только в твоём браузере.<br>Подключи к Telegram Mini App и устрой друзьям DropTime-челлендж!</div>
+    </div>
+    <div class="toast" id="toast" hidden><span></span></div>
+  </div>
+
+  <script>
+    const els = {
+      score: document.getElementById('score'),
+      timer: document.getElementById('timer'),
+      best:  document.getElementById('best'),
+      tap:   document.getElementById('tap'),
+      start: document.getElementById('start'),
+      reset: document.getElementById('reset'),
+      mode:  document.getElementById('mode'),
+      toast: document.getElementById('toast')
+    };
+
+    const BEST_KEY = 'droptime_best_v1';
+    let state = {
+      running: false,
+      score: 0,
+      leftMs: Infinity,
+      mode: 'sprint',
+      lastTap: 0,
+      intervals: [],
+      blockedUntil: 0,
+      tapsWindow: []
+    };
+
+    const storedBest = Number(localStorage.getItem(BEST_KEY) || 0);
+    els.best.textContent = storedBest;
+
+    function showToast(text) {
+      els.toast.querySelector('span').textContent = text;
+      els.toast.hidden = false;
+      clearTimeout(els.toast._t);
+      els.toast._t = setTimeout(() => els.toast.hidden = true, 1400);
+    }
+
+    function setMode(m) {
+      state.mode = m;
+      if (m === 'endless') { state.leftMs = Infinity; els.timer.textContent = '∞'; }
+      if (m === 'sprint')  { state.leftMs = 10000; els.timer.textContent = (state.leftMs/1000).toFixed(0); }
+      if (m === 'marathon'){ state.leftMs = 60000; els.timer.textContent = (state.leftMs/1000).toFixed(0); }
+    }
+
+    function reset() {
+      state.score = 0; els.score.textContent = 0; state.running = false; cancelAnimationFrame(loopId);
+      setMode(els.mode.value);
+    }
+
+    function start() {
+      if (state.running) return;
+      setMode(els.mode.value);
+      state.running = true; lastTs = performance.now(); loop();
+    }
+
+    function tap() {
+      const now = performance.now();
+      if (now < state.blockedUntil) { showToast('Анти-чит: пауза ' + Math.ceil((state.blockedUntil - now)/1000) + 'с'); return; }
+      if (document.hidden) return;
+      const MIN_INTERVAL = 60;
+      const interval = now - state.lastTap;
+      if (state.lastTap && interval < MIN_INTERVAL) {
+        showToast('Слишком быстро 😅');
+        state.intervals.push(interval); if (state.intervals.length > 20) state.intervals.shift();
+        const fastBurst = state.intervals.slice(-5).every(v => v < MIN_INTERVAL);
+        if (fastBurst) { state.blockedUntil = now + 1500; showToast('Анти-чит: троттлинг 1.5с'); }
+        return;
+      }
+      const WINDOW_MS = 1000, MAX_IN_WINDOW = 15;
+      state.tapsWindow = state.tapsWindow.filter(t => now - t < WINDOW_MS);
+      if (state.tapsWindow.length >= MAX_IN_WINDOW) { state.blockedUntil = now + 1500; showToast('Анти-чит: лимит CPS'); return; }
+      state.tapsWindow.push(now);
+      if (state.lastTap) {
+        state.intervals.push(interval); if (state.intervals.length > 20) state.intervals.shift();
+        const sample = state.intervals.slice(-10);
+        if (sample.length >= 8) {
+          const avg = sample.reduce((a,b)=>a+b,0)/sample.length;
+          const sd = Math.sqrt(sample.reduce((s,v)=>s + Math.pow(v-avg,2),0)/sample.length);
+          if (avg < 120 && sd < 3) { state.blockedUntil = now + 3000; showToast('Анти-чит: подозрение на авто-клик (3с)'); return; }
+        }
+      }
+      if (!state.running) start();
+      if (!state.running) return;
+      state.lastTap = now;
+      state.score++; els.score.textContent = state.score;
+      els.tap.style.transform = 'scale(0.97)';
+      setTimeout(()=> els.tap.style.transform = '', 60);
+    }
+
+    let lastTs = 0, loopId = 0;
+    function loop(ts) {
+      loopId = requestAnimationFrame(loop);
+      const now = performance.now();
+      const dt = now - lastTs; lastTs = now;
+      if (!state.running) return;
+      if (state.mode !== 'endless') {
+        state.leftMs -= dt;
+        if (state.leftMs <= 0) { finish(); } else { els.timer.textContent = Math.ceil(state.leftMs/1000); }
+      }
+    }
+
+    function finish() {
+      state.running = false; cancelAnimationFrame(loopId);
+      els.timer.textContent = '0';
+      const best = Number(localStorage.getItem(BEST_KEY) || 0);
+      if (state.score > best) { localStorage.setItem(BEST_KEY, String(state.score)); els.best.textContent = state.score; showToast('Новый рекорд! 🎉 ' + state.score); }
+      else { showToast('Финиш! Счёт: ' + state.score); }
+    }
+
+    els.mode.addEventListener('change', () => { const wasRunning = state.running; reset(); if (wasRunning) start(); });
+    els.tap.addEventListener('click', tap);
+    els.start.addEventListener('click', start);
+    els.reset.addEventListener('click', reset);
+    window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); tap(); } if (e.code === 'Enter') { e.preventDefault(); start(); } if (e.code === 'Escape') { e.preventDefault(); reset(); } });
+    reset();
+  </script>
+</body>
+</html>
